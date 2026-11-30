@@ -111,12 +111,40 @@ that, so it is not covered there.
 
 ## Rollback wire contract
 
-`asset rollback` follows the formal OpenAPI `multipart/form-data` request
-schema: the `assetVersion` field is the complete
-`assets/{assetId}/versions/{versionNumber}` resource. The embedded JSON curl
-sample currently conflicts with that schema. The command parses the documented
-AssetVersion response, not an asynchronous Operation. Offline wire tests cover
-this choice and send-once failures; they are not live provider verification.
+`asset rollback` sends the documented `RollbackAssetVersionRequest` as
+`Content-Type: application/json`. The current OpenAPI document declares only
+`application/json` for this operation, and its code sample posts the same
+object; an earlier document declared `multipart/form-data`, which rbxoc no
+longer sends. `assetVersion` is the complete
+`assets/{assetId}/versions/{versionNumber}` resource, built from the route asset
+ID so the body cannot name a different asset. The command parses the documented
+AssetVersion response, not an asynchronous Operation, and the POST stays
+send-once. Offline wire tests cover the JSON body and send-once failures; they
+are not live provider verification.
+
+## Numeric bounds
+
+Documented numeric bounds on caller-supplied values are checked before any
+request is built, so an out-of-range value sends nothing. Valid values reach
+the wire unchanged (no conversion, no clamping).
+
+| Input | Official bound | Local check |
+| --- | --- | --- |
+| `analytics metrics` / `analytics dimensions` `limit` | `int32`, `minimum: 1`, `maximum: 2147483647`, nullable | Present non-null value must be an integer in range; otherwise `invalid_query` |
+| `place update --server-size` | `Place.serverSize` `int32` | 1 to 2147483647; otherwise `invalid_value` |
+| `asset versions --max-page-size` | `maxPageSize` 1–50 inclusive | Otherwise `invalid_page_size` |
+| `server list` / `server logs --limit` | `MaxPageSize` 0–100 / 1–100 | 1–100, or 0 / `--full` to follow pages; otherwise `invalid_limit` |
+| `place history --limit`, `event list --page-size`, `datastore list --max-page-size`, `ordered-datastore list --page-size` | `int32` | 0 to 2147483647 (argument parser, `usage_error`) |
+| `gamepass create/update --price`, `devproduct create --price`, `badge create --expected-cost` | `int64` | 0 to 9223372036854775807 (argument parser, `usage_error`) |
+| `ordered-datastore set --value`, `ordered-datastore increment --amount` | `int64` | The argument type is `i64`, so every accepted value is in range |
+| `asset update --asset-id` | `{assetId}` route parameter `int64` | 1 to 9223372036854775807; otherwise `invalid_asset_id` |
+
+Deliberately unbounded locally: route identifiers other than `asset update
+--asset-id` (`--universe-id`, `--place-id`, `--game-pass-id`, `--asset-id` on
+read commands, ...) are `int64` in the official routes but accepted as any
+`u64` and placed in the path as typed. A value above 9223372036854775807 reaches
+the provider, which rejects it; no ID is invented or clamped. Creator IDs are
+decimal strings (`AssetsUploadApi.Creator`), so they have no numeric bound.
 
 ## Deliberately out of scope
 

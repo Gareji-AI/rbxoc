@@ -106,7 +106,8 @@ approved live check; this table is not permission to enable every capability.
 | --- | --- |
 | `universe-places:write` | `place publish` |
 | `universe.place:read` | `place history` |
-| `asset:read` and `asset:write` | `asset create`, `asset update`, `asset rollback`, `asset archive` |
+| `asset:read` | `asset get`, `asset versions` |
+| `asset:write` | `asset create`, `asset update`, `asset rollback`, `asset archive`, `asset operation` |
 | `universe.thumbnail:read` / `:write` | `thumbnail list/status`, `thumbnail upload/delete` |
 | `universe-datastores.objects:read` / `:update` / `:delete` / `:list` | `datastore get/set/delete/list`, respectively |
 | `universe.ordered-data-store.scope.entry:read` / `:write` | Ordered DataStore read/write operations |

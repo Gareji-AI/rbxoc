@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use crate::ctx::{Ctx, failure, failure_for_endpoint, path_segment};
 use crate::output::{ErrorBody, Output};
 
+/// Every value of the official `Repository` enum, which the `repository` path
+/// parameter of each `creator-configs-public-api` operation uses.
+/// `tests/fixtures/openapi-example-contract.json` records the same set.
 pub const REPOSITORIES: &[&str] = &[
     "InExperienceConfig",
     "RecommendationServicesConfig",
@@ -25,6 +28,7 @@ pub const REPOSITORIES: &[&str] = &[
     "ExperienceUserConfig",
     "JourneysConfig",
     "AntiCheatConfig",
+    "DataCaptureConfig",
 ];
 
 const DRAFT_FIELDS: &[&str] = &["draftHash", "entries", "conditionalRules"];
@@ -363,6 +367,32 @@ async fn finish_write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepted_repositories_are_exactly_the_official_enum() {
+        // #97: a repository the provider adds or removes must fail here, not
+        // become a local `invalid_repository` for a served value.
+        let excerpt: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/openapi-example-contract.json"
+        ))
+        .unwrap();
+        let official: std::collections::BTreeSet<&str> = excerpt["repositories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        let accepted: std::collections::BTreeSet<&str> = REPOSITORIES.iter().copied().collect();
+        assert_eq!(accepted, official);
+        assert_eq!(REPOSITORIES.len(), accepted.len(), "duplicate repository");
+        assert!(validate_repository_name("DataCaptureConfig").is_ok());
+        for unknown in ["game", "datacaptureconfig", "DataCapture", ""] {
+            assert_eq!(
+                validate_repository_name(unknown).unwrap_err().code,
+                "invalid_repository"
+            );
+        }
+    }
 
     #[test]
     fn paths_are_universe_and_repository_scoped() {

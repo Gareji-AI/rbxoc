@@ -179,7 +179,8 @@ pub enum PlaceCommand {
     History {
         #[arg(long)]
         place_id: u64,
-        #[arg(long, default_value_t = 20)]
+        /// Versions per page (`pageSize`, int32)
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(..=2_147_483_647))]
         limit: u32,
         /// Continuation cursor from a previous `nextCursor`
         #[arg(long)]
@@ -267,6 +268,7 @@ pub enum AssetCommand {
     Get {
         #[arg(long)]
         asset_id: u64,
+        /// Comma-separated fields to return; sent as one encoded `readMask` value
         #[arg(long)]
         read_mask: Option<String>,
     },
@@ -274,6 +276,7 @@ pub enum AssetCommand {
     Versions {
         #[arg(long)]
         asset_id: u64,
+        /// Versions per page (`maxPageSize`), 1-50 inclusive
         #[arg(long, default_value_t = 20)]
         max_page_size: u32,
     },
@@ -609,7 +612,8 @@ pub enum EventCommand {
     List {
         #[arg(long)]
         universe_id: u64,
-        #[arg(long, default_value_t = 25)]
+        /// Events per page (`pageSize`, int32)
+        #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u32).range(..=2_147_483_647))]
         page_size: u32,
         /// `pageToken` from a previous page
         #[arg(long)]
@@ -713,7 +717,8 @@ pub enum DatastoreCommand {
         universe_id: u64,
         #[arg(long)]
         store: String,
-        #[arg(long, default_value_t = 50)]
+        /// Entries per page (`maxPageSize`, int32)
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(..=2_147_483_647))]
         max_page_size: u32,
         /// `pageToken` from a previous `nextPageToken`
         #[arg(long)]
@@ -741,7 +746,8 @@ pub enum OrderedDatastoreCommand {
         /// Sort ascending instead of descending
         #[arg(long)]
         ascending: bool,
-        #[arg(long, default_value_t = 50)]
+        /// Entries per page (`max_page_size`, int32)
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(..=2_147_483_647))]
         page_size: u32,
         /// `page_token` from a previous `nextPageToken`
         #[arg(long)]
@@ -822,7 +828,7 @@ pub enum GamepassCommand {
         #[arg(long)]
         description: Option<String>,
         /// Integer Robux. Also sets isForSale=true on create.
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(..=i64::MAX as u64))]
         price: Option<u64>,
         #[arg(long, value_name = "PATH")]
         image: Option<std::path::PathBuf>,
@@ -837,7 +843,7 @@ pub enum GamepassCommand {
         #[arg(long)]
         description: Option<String>,
         /// Integer Robux. Does not change sale state.
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(..=i64::MAX as u64))]
         price: Option<u64>,
         /// Set isForSale explicitly. true or false. Omitted leaves it unchanged.
         #[arg(long, action = clap::ArgAction::Set, num_args = 1, value_name = "BOOL")]
@@ -867,7 +873,7 @@ pub enum BadgeCommand {
         #[arg(long)]
         payment_source: Option<String>,
         /// Robux cost you expect. Required. Nothing is sent when this is omitted.
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(..=i64::MAX as u64))]
         expected_cost: Option<u64>,
         /// Whether the new badge is active. Required: true or false. No default.
         #[arg(long, action = clap::ArgAction::Set, num_args = 1, value_name = "BOOL")]
@@ -1014,7 +1020,8 @@ pub enum DevproductCommand {
         name: String,
         #[arg(long)]
         description: Option<String>,
-        #[arg(long)]
+        /// Integer Robux (int64)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(..=i64::MAX as u64))]
         price: Option<u64>,
         #[arg(long, value_name = "PATH")]
         image: Option<std::path::PathBuf>,

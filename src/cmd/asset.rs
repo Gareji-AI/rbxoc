@@ -21,8 +21,8 @@ use crate::output::{ErrorBody, Output};
 const CMD_CREATE: &str = "asset create";
 const CMD_UPDATE: &str = "asset update";
 
-/// Largest value the Assets API can represent for an `integer`/`int64` field.
-/// Serializing a larger `u64` would emit a float, so such ids fail locally.
+/// Largest asset ID the Assets API accepts: the `{assetId}` path parameter of
+/// the asset routes is `integer`/`int64`, so a larger `u64` fails locally.
 const MAX_INT64: u64 = i64::MAX as u64;
 
 /// Decide assetType and content-type from the extension. Returns `None` when
@@ -313,7 +313,8 @@ async fn plan_update(
             message: "--asset-id exceeds the documented int64 range".into(),
             status: None,
             detail: Some(
-                "Asset.assetId is integer/int64; nothing was sent to the Assets API".into(),
+                "The {assetId} route parameter is integer/int64; nothing was sent to the Assets API"
+                    .into(),
             ),
             refs: None,
         });
@@ -384,29 +385,14 @@ async fn plan_update(
 
 /// Creator target for uploads. Exactly one of userId or groupId is required.
 ///
-/// `Creator.userId` / `Creator.groupId` are documented as `integer`/`int64` in
-/// the official Assets API schema, so both are sent as JSON numbers. A value
-/// above the signed int64 ceiling would be serialized as a float, so it fails
-/// locally before any request is built.
+/// `AssetsUploadApi.Creator.userId` / `groupId` are documented as `string`
+/// ("The user ID as a decimal string"), and the `POST /assets/v1/assets` code
+/// sample quotes the value, so both are sent as decimal strings. A `u64` is
+/// always exact as a decimal string, so no local range check applies.
 fn creator_json(user_id: Option<u64>, group_id: Option<u64>) -> Result<Value, ErrorBody> {
-    let checked = |id: u64, field: &'static str| -> Result<u64, ErrorBody> {
-        if id > MAX_INT64 {
-            return Err(ErrorBody {
-                code: "invalid_creator_id",
-                message: format!("--{field} exceeds the documented int64 range"),
-                status: None,
-                detail: Some(
-                    "Creator.userId and Creator.groupId are integer/int64; nothing was uploaded"
-                        .into(),
-                ),
-                refs: None,
-            });
-        }
-        Ok(id)
-    };
     match (user_id, group_id) {
-        (Some(id), None) => Ok(json!({ "userId": checked(id, "user-id")? })),
-        (None, Some(id)) => Ok(json!({ "groupId": checked(id, "group-id")? })),
+        (Some(id), None) => Ok(json!({ "userId": id.to_string() })),
+        (None, Some(id)) => Ok(json!({ "groupId": id.to_string() })),
         (Some(_), Some(_)) => Err(ErrorBody {
             code: "creator_ambiguous",
             message: "userId and groupId cannot be set together".into(),
@@ -636,13 +622,21 @@ fn operation_output(
     )
 }
 
+/// Documented `maxPageSize` range of `GET /assets/v1/assets/{assetId}/versions`:
+/// "Valid values range from 1 to 50 (inclusive)".
+pub const VERSIONS_PAGE_SIZE: std::ops::RangeInclusive<u32> = 1..=50;
+
 /// Fetch asset metadata.
+///
+/// `readMask` is one encoded query value, so `&`, `#`, `+`, `%` and non-ASCII
+/// input cannot add, drop or reinterpret query parameters.
 pub async fn get(ctx: &Ctx, asset_id: u64, read_mask: Option<&str>) -> Output {
-    let mut path = format!("/assets/v1/assets/{asset_id}");
-    if let Some(mask) = read_mask {
-        path.push_str(&format!("?readMask={mask}"));
-    }
-    match ctx.get_json(&path).await {
+    let path = format!("/assets/v1/assets/{asset_id}");
+    let query: Vec<(&str, &str)> = read_mask
+        .map(|mask| ("readMask", mask))
+        .into_iter()
+        .collect();
+    match ctx.get_json_query(&path, &query).await {
         Ok(data) => {
             let name = data
                 .get("displayName")
@@ -660,8 +654,26 @@ pub async fn get(ctx: &Ctx, asset_id: u64, read_mask: Option<&str>) -> Output {
 
 /// List an asset's versions.
 pub async fn versions(ctx: &Ctx, asset_id: u64, max_page_size: u32) -> Output {
-    let path = format!("/assets/v1/assets/{asset_id}/versions?maxPageSize={max_page_size}");
-    match ctx.get_json(&path).await {
+    if !VERSIONS_PAGE_SIZE.contains(&max_page_size) {
+        return failure(
+            "asset versions",
+            ErrorBody {
+                code: "invalid_page_size",
+                message: format!(
+                    "--max-page-size {max_page_size} is outside the documented range 1-50"
+                ),
+                status: None,
+                detail: Some("maxPageSize accepts 1 to 50 inclusive; nothing was sent".into()),
+                refs: None,
+            },
+        );
+    }
+    let path = format!("/assets/v1/assets/{asset_id}/versions");
+    let size = max_page_size.to_string();
+    match ctx
+        .get_json_query(&path, &[("maxPageSize", size.as_str())])
+        .await
+    {
         Ok(data) => {
             let count = data
                 .as_array()
@@ -682,14 +694,12 @@ pub async fn versions(ctx: &Ctx, asset_id: u64, max_page_size: u32) -> Output {
 pub async fn rollback(ctx: &Ctx, asset_id: u64, version: u64) -> Output {
     const COMMAND: &str = "asset rollback";
     let path = format!("/assets/v1/assets/{asset_id}/versions:rollback");
-    // Follow the formal multipart request schema (the embedded JSON curl
-    // sample in OpenAPI currently disagrees). The resource uses the same
-    // asset ID as the route; a bare version number is not a resource path.
-    let form = reqwest::multipart::Form::new().text(
-        "assetVersion",
-        format!("assets/{asset_id}/versions/{version}"),
-    );
-    let req = ctx.client.post(ctx.url(&path)).multipart(form);
+    // `RollbackAssetVersionRequest` is declared only as `application/json`,
+    // and the operation's code sample posts the same JSON object. The resource
+    // is built from the route asset ID, so the two can never diverge; a bare
+    // version number is not a resource path.
+    let body = json!({ "assetVersion": format!("assets/{asset_id}/versions/{version}") });
+    let req = ctx.client.post(ctx.url(&path)).json(&body);
     let data = match ctx.send(req).await {
         Ok(resp) => match ctx.json_or_error(resp).await {
             Ok(data) => data,

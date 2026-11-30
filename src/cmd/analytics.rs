@@ -171,7 +171,36 @@ fn validate_query_shape(
             format!("Example: --query '{example}'"),
         ));
     }
+    check_limit(object)?;
     Ok(object.clone())
+}
+
+/// Documented bounds of `QueryRequest.limit` and `DimensionValuesRequest.limit`
+/// (`integer`/`int32`, `minimum: 1`, `maximum: 2147483647`).
+pub const LIMIT_RANGE: std::ops::RangeInclusive<i64> = 1..=2_147_483_647;
+
+/// A present `limit` must be an in-range integer. The field is `nullable`, so
+/// an explicit `null` (and an omitted field) is left to the provider default.
+/// A valid value is forwarded unchanged: no conversion and no clamping.
+fn check_limit(object: &serde_json::Map<String, Value>) -> Result<(), ErrorBody> {
+    let Some(value) = object.get("limit").filter(|value| !value.is_null()) else {
+        return Ok(());
+    };
+    if value
+        .as_i64()
+        .is_some_and(|limit| LIMIT_RANGE.contains(&limit))
+    {
+        return Ok(());
+    }
+    Err(ErrorBody {
+        code: "invalid_query",
+        message: format!("--query limit {value} is not an integer from 1 to 2147483647"),
+        status: None,
+        detail: Some(
+            "limit is an int32 with minimum 1; omit it to use the data source default".into(),
+        ),
+        refs: None,
+    })
 }
 
 /// Reject a granularity outside the closed enum before any request is sent.

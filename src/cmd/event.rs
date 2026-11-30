@@ -1,8 +1,9 @@
 //! Virtual events (in-game seasonal events).
 //!
 //! `virtual-events` v3 manages game events shown on the experience page.
-//! Create and update take provider-defined JSON, so this module forwards a
-//! caller-supplied document instead of pinning a schema.
+//! Create and update take caller-supplied JSON documents. `event create`
+//! checks the documented `CreateGameEventRequest` rules before sending (see
+//! `validate_create_document`); `event update` forwards its document verbatim.
 
 use serde_json::{Value, json};
 
@@ -72,13 +73,33 @@ pub async fn get(ctx: &Ctx, event_id: u64) -> Output {
     }
 }
 
+/// Fields of the official `CreateGameEventRequest`, which declares
+/// `additionalProperties: false`.
+const CREATE_FIELDS: &[&str] = &[
+    "title",
+    "subtitle",
+    "description",
+    "startTime",
+    "endTime",
+    "visibility",
+    "groupId",
+    "placeId",
+    "categories",
+    "thumbnails",
+    "featuringStatus",
+    "tagline",
+];
+
 /// Create a game event from a JSON document.
 /// The create document must satisfy the service-required fields.
 ///
 /// `CreateGameEventRequest` documents `title` and `subtitle` as "Clients must
-/// provide a non-empty value", requires an `endTime` after `startTime`, and
-/// restricts `visibility` to `public`/`private` (`moderated` is server-managed).
-/// The server enforces these, so a permissive pass-through is a known-bad request.
+/// provide a non-empty value", types `startTime`/`endTime` as `date-time` with
+/// `endTime` "after" `startTime`, restricts `visibility` to `public`/`private`
+/// (`moderated` is server-managed), and declares `additionalProperties: false`.
+/// This checks exactly those rules: the field names, the two non-empty strings,
+/// two RFC 3339 timestamps with `endTime` strictly later, and the visibility
+/// value. Other field values are forwarded for the provider to validate.
 fn validate_create_document(body: &Value) -> Result<(), ErrorBody> {
     const REQUIRED: &str =
         "title, subtitle, startTime, endTime, and a visibility of public or private";
@@ -91,6 +112,21 @@ fn validate_create_document(body: &Value) -> Result<(), ErrorBody> {
             refs: None,
         });
     };
+    if let Some(field) = object
+        .keys()
+        .find(|key| !CREATE_FIELDS.contains(&key.as_str()))
+    {
+        return Err(ErrorBody {
+            code: "invalid_document",
+            message: format!("--document field {field} is not a CreateGameEventRequest field"),
+            status: None,
+            detail: Some(format!(
+                "The create schema rejects additional properties. Use only: {}",
+                CREATE_FIELDS.join(", ")
+            )),
+            refs: None,
+        });
+    }
     for field in ["title", "subtitle"] {
         if object
             .get(field)
@@ -106,22 +142,41 @@ fn validate_create_document(body: &Value) -> Result<(), ErrorBody> {
             });
         }
     }
-    let timestamp = |field: &str| -> Result<(), ErrorBody> {
-        if object.get(field).and_then(Value::as_str).is_none() {
-            return Err(ErrorBody {
+    let timestamp = |field: &str| -> Result<time::OffsetDateTime, ErrorBody> {
+        object
+            .get(field)
+            .and_then(Value::as_str)
+            .and_then(|value| {
+                time::OffsetDateTime::parse(
+                    value,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .ok()
+            })
+            .ok_or_else(|| ErrorBody {
                 code: "invalid_document",
-                message: format!("--document needs a {field} timestamp"),
+                message: format!("--document needs an RFC 3339 {field} timestamp"),
                 status: None,
                 detail: Some(format!(
-                    "Use a timestamp such as 2026-12-01T00:00:00.000Z. A create request requires {REQUIRED}"
+                    "Use a timestamp such as 2026-12-01T00:00:00.000Z or 2026-12-01T09:00:00.000+09:00. A create request requires {REQUIRED}"
                 )),
                 refs: None,
-            });
-        }
-        Ok(())
+            })
     };
-    timestamp("startTime")?;
-    timestamp("endTime")?;
+    let start = timestamp("startTime")?;
+    let end = timestamp("endTime")?;
+    if end <= start {
+        return Err(ErrorBody {
+            code: "invalid_document",
+            message: "--document endTime must be after startTime".into(),
+            status: None,
+            detail: Some(
+                "CreateGameEventRequest requires endTime to be after startTime; nothing was sent"
+                    .into(),
+            ),
+            refs: None,
+        });
+    }
     let visibility = object.get("visibility").and_then(Value::as_str);
     if let Some(visibility) = visibility
         && !matches!(visibility, "public" | "private")
@@ -262,13 +317,26 @@ mod tests {
             validate_create_document(&previous).unwrap_err().code,
             "invalid_document"
         );
+        // Every malformed case below carries otherwise-valid timestamps, so it
+        // fails only for the field it is testing.
+        const START: &str = "2026-12-01T00:00:00.000Z";
+        const END: &str = "2026-12-08T00:00:00.000Z";
         for body in [
-            json!({"title":"","subtitle":"s","startTime":"a","endTime":"b"}),
-            json!({"title":"t","subtitle":"  ","startTime":"a","endTime":"b"}),
-            json!({"title":"t","subtitle":"s","endTime":"b"}),
-            json!({"title":"t","subtitle":"s","startTime":"a"}),
-            json!({"title":"t","subtitle":"s","startTime":"a","endTime":"b","visibility":"moderated"}),
-            json!({"title":"t","subtitle":"s","startTime":"a","endTime":"b","visibility":"Public"}),
+            json!({"title":"","subtitle":"s","startTime":START,"endTime":END}),
+            json!({"title":"t","subtitle":"  ","startTime":START,"endTime":END}),
+            json!({"title":"t","subtitle":"s","endTime":END}),
+            json!({"title":"t","subtitle":"s","startTime":START}),
+            json!({"title":"t","subtitle":"s","startTime":START,"endTime":END,"visibility":"moderated"}),
+            json!({"title":"t","subtitle":"s","startTime":START,"endTime":END,"visibility":"Public"}),
+            // Unparseable, inverted and empty ranges.
+            json!({"title":"t","subtitle":"s","startTime":"soon","endTime":"later"}),
+            json!({"title":"t","subtitle":"s","startTime":"a","endTime":"b"}),
+            json!({"title":"t","subtitle":"s","startTime":START,"endTime":"2026-12-08"}),
+            json!({"title":"t","subtitle":"s","startTime":END,"endTime":START}),
+            json!({"title":"t","subtitle":"s","startTime":START,"endTime":START}),
+            json!({"title":"t","subtitle":"s","startTime":START,"endTime":1_765_152_000}),
+            // CreateGameEventRequest declares additionalProperties: false.
+            json!({"title":"t","subtitle":"s","startTime":START,"endTime":END,"contentVisibility":"public"}),
             json!([1, 2]),
         ] {
             assert_eq!(
@@ -284,6 +352,18 @@ mod tests {
             "visibility": "private",
         });
         assert!(validate_create_document(&private).is_ok());
+        // A UTC offset is a documented form (`yyyy-MM-ddTHH:mm:ss.fffzzz`), and
+        // the ordering compares instants, not strings.
+        let offset = json!({
+            "title": "t", "subtitle": "s",
+            "startTime": "2026-12-01T09:00:00.000+09:00",
+            "endTime": "2026-12-01T00:00:01.000Z",
+            "visibility": "public",
+            "description": "every documented optional field is accepted",
+            "placeId": 456, "groupId": 789, "tagline": "x",
+            "categories": [], "thumbnails": [], "featuringStatus": null,
+        });
+        assert!(validate_create_document(&offset).is_ok(), "{offset}");
     }
 
     #[test]

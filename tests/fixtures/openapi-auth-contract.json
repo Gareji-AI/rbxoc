@@ -1,12 +1,12 @@
 {
   "source": "https://create.roblox.com/docs/cloud/openapi.json",
-  "fetched": "2026-10-23",
-  "sourceSha256": "bcfdc20689cd557cd745c6ee5e0cd82aa970486e1c56f2057845abb1feee6c5a",
+  "fetched": "2026-11-30",
+  "sourceSha256": "d9e35fdc40d7bd961fca0cd27c2a865f633aabb400653e551e693553f3def3d5",
   "operations": [
     {
       "catalogId": "auth.check",
       "method": "GET",
-      "path": "/cloud/v2/universes/{universe_id}",
+      "path": "/cloud/v2/universes/{universeId}",
       "operationId": "Cloud_GetUniverse",
       "security": [
         {
@@ -21,7 +21,7 @@
     {
       "catalogId": "universe.get",
       "method": "GET",
-      "path": "/cloud/v2/universes/{universe_id}",
+      "path": "/cloud/v2/universes/{universeId}",
       "operationId": "Cloud_GetUniverse",
       "security": [
         {
@@ -46,17 +46,15 @@
       "x-roblox-scopes": [
         {
           "name": "universe-places:write",
-          "targetResourceSpecifier": "v1"
-        },
-        {
-          "name": "universe-places:write"
+          "targetResourceSpecifier": "v1",
+          "firstPartyOAuthOnly": true
         }
       ]
     },
     {
       "catalogId": "place.get",
       "method": "GET",
-      "path": "/cloud/v2/universes/{universe_id}/places/{place_id}",
+      "path": "/cloud/v2/universes/{universeId}/places/{placeId}",
       "operationId": "Cloud_GetPlace",
       "security": [
         {
@@ -71,7 +69,7 @@
     {
       "catalogId": "place.update",
       "method": "PATCH",
-      "path": "/cloud/v2/universes/{universe_id}/places/{place_id}",
+      "path": "/cloud/v2/universes/{universeId}/places/{placeId}",
       "operationId": "Cloud_UpdatePlace",
       "security": [
         {
@@ -87,9 +85,6 @@
         {
           "name": "universe.place:write",
           "targetResourceSpecifier": "universes"
-        },
-        {
-          "name": "universe.place:write"
         }
       ]
     },
@@ -108,10 +103,8 @@
       ],
       "x-roblox-scopes": [
         {
-          "name": "asset:read"
-        },
-        {
-          "name": "asset:write"
+          "name": "asset:write",
+          "description": "Required for the asset's creator (user or group)."
         }
       ]
     },
@@ -130,10 +123,8 @@
       ],
       "x-roblox-scopes": [
         {
-          "name": "asset:read"
-        },
-        {
-          "name": "asset:write"
+          "name": "asset:write",
+          "description": "Required for the asset's creator (user or group)."
         }
       ]
     },
@@ -152,7 +143,8 @@
       ],
       "x-roblox-scopes": [
         {
-          "name": "asset:read"
+          "name": "asset:read",
+          "description": "Required."
         }
       ]
     },
@@ -160,7 +152,7 @@
       "catalogId": "asset.versions",
       "method": "GET",
       "path": "/assets/v1/assets/{assetId}/versions",
-      "operationId": "listAssetVersions",
+      "operationId": "Assets_ListAssetVersions",
       "security": [
         {
           "roblox-api-key": []
@@ -171,7 +163,8 @@
       ],
       "x-roblox-scopes": [
         {
-          "name": "asset:read"
+          "name": "asset:read",
+          "description": "Required."
         }
       ]
     },
@@ -190,10 +183,8 @@
       ],
       "x-roblox-scopes": [
         {
-          "name": "asset:read"
-        },
-        {
-          "name": "asset:write"
+          "name": "asset:write",
+          "description": "Required for the asset's creator (user or group)."
         }
       ]
     },
@@ -212,10 +203,8 @@
       ],
       "x-roblox-scopes": [
         {
-          "name": "asset:read"
-        },
-        {
-          "name": "asset:write"
+          "name": "asset:write",
+          "description": "Required for the asset's creator (user or group)."
         }
       ]
     },
@@ -234,7 +223,8 @@
       ],
       "x-roblox-scopes": [
         {
-          "name": "asset:read"
+          "name": "asset:write",
+          "description": "Required."
         }
       ]
     },
@@ -242,7 +232,7 @@
       "catalogId": "thumbnail.upload",
       "method": "POST",
       "path": "/thumbnail-personalization-api/v1/universes/{universeId}/thumbnails/uploads",
-      "operationId": "ThumbnailPersonalizationApi.HomepageThumbnail_UploadHomepageThumbnails",
+      "operationId": "HomepageThumbnail_UploadHomepageThumbnails",
       "security": [
         {
           "roblox-legacy-cookie": []
@@ -263,7 +253,7 @@
       "catalogId": "thumbnail.status",
       "method": "GET",
       "path": "/thumbnail-personalization-api/v1/universes/{universeId}/thumbnails/uploads/status",
-      "operationId": "ThumbnailPersonalizationApi.HomepageThumbnail_GetHomepageThumbnailsStatus",
+      "operationId": "HomepageThumbnail_GetHomepageThumbnailsStatus",
       "security": [
         {
           "roblox-legacy-cookie": []
@@ -284,7 +274,7 @@
       "catalogId": "thumbnail.list",
       "method": "GET",
       "path": "/thumbnail-personalization-api/v1/universes/{universeId}/thumbnails",
-      "operationId": "ThumbnailPersonalizationApi.HomepageThumbnail_GetHomepageThumbnails",
+      "operationId": "HomepageThumbnail_GetHomepageThumbnails",
       "security": [
         {
           "roblox-legacy-cookie": []
@@ -305,7 +295,7 @@
       "catalogId": "thumbnail.delete",
       "method": "DELETE",
       "path": "/thumbnail-personalization-api/v1/universes/{universeId}/thumbnails",
-      "operationId": "ThumbnailPersonalizationApi.HomepageThumbnail_DeleteHomepageThumbnails",
+      "operationId": "HomepageThumbnail_DeleteHomepageThumbnails",
       "security": [
         {
           "roblox-legacy-cookie": []
@@ -375,7 +365,7 @@
     {
       "catalogId": "server.restart",
       "method": "POST",
-      "path": "/cloud/v2/universes/{universe_id}:restartServers",
+      "path": "/cloud/v2/universes/{universeId}:restartServers",
       "operationId": "Cloud_RestartUniverseServers",
       "security": [
         {
@@ -391,9 +381,6 @@
         {
           "name": "universe:write",
           "targetResourceSpecifier": "universes"
-        },
-        {
-          "name": "universe:write"
         }
       ]
     },
@@ -565,9 +552,6 @@
       "x-roblox-scopes": [
         {
           "name": "universe-datastores.objects:read"
-        },
-        {
-          "name": "universe-datastores.objects:read"
         }
       ]
     },
@@ -582,9 +566,6 @@
         }
       ],
       "x-roblox-scopes": [
-        {
-          "name": "universe-datastores.objects:update"
-        },
         {
           "name": "universe-datastores.objects:update"
         }
@@ -603,9 +584,6 @@
       "x-roblox-scopes": [
         {
           "name": "universe-datastores.objects:delete"
-        },
-        {
-          "name": "universe-datastores.objects:delete"
         }
       ]
     },
@@ -620,9 +598,6 @@
         }
       ],
       "x-roblox-scopes": [
-        {
-          "name": "universe-datastores.objects:list"
-        },
         {
           "name": "universe-datastores.objects:list"
         }
@@ -898,7 +873,8 @@
       "x-roblox-scopes": [
         {
           "name": "asset-permissions:write",
-          "targetResourceSpecifier": ""
+          "targetResourceSpecifier": "",
+          "firstPartyOAuthOnly": true
         }
       ]
     },
@@ -1087,12 +1063,15 @@
           "roblox-api-key": []
         },
         {
-          "roblox-oauth2": []
+          "roblox-oauth2": [
+            "universe-messaging-service:publish"
+          ]
         }
       ],
       "x-roblox-scopes": [
         {
-          "name": "universe-messaging-service:publish"
+          "name": "universe-messaging-service:publish",
+          "targetResourceSpecifier": "universes"
         }
       ]
     },
@@ -1233,6 +1212,9 @@
       "operationId": "GameEvents_GetGameEvents",
       "security": [
         {
+          "roblox-legacy-cookie": []
+        },
+        {
           "roblox-api-key": []
         },
         {
@@ -1254,6 +1236,9 @@
       "path": "/virtual-events/v3/game-events/{eventId}",
       "operationId": "GameEvent_GetGameEvent",
       "security": [
+        {
+          "roblox-legacy-cookie": []
+        },
         {
           "roblox-api-key": []
         },
@@ -1277,6 +1262,9 @@
       "operationId": "GameEvents_CreateGameEvent",
       "security": [
         {
+          "roblox-legacy-cookie": []
+        },
+        {
           "roblox-api-key": []
         },
         {
@@ -1299,6 +1287,9 @@
       "operationId": "GameEvent_UpdateGameEvent",
       "security": [
         {
+          "roblox-legacy-cookie": []
+        },
+        {
           "roblox-api-key": []
         },
         {
@@ -1320,6 +1311,9 @@
       "path": "/virtual-events/v3/game-events/{eventId}",
       "operationId": "GameEvent_DeleteGameEvent",
       "security": [
+        {
+          "roblox-legacy-cookie": []
+        },
         {
           "roblox-api-key": []
         },

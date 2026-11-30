@@ -341,6 +341,12 @@ fn plan_update(
         if size == 0 {
             return Err(invalid_update("--server-size must be at least 1"));
         }
+        // `Place.serverSize` is `integer`/`int32`.
+        if size > i32::MAX as u32 {
+            return Err(invalid_update(
+                "--server-size exceeds the documented int32 range (2147483647)",
+            ));
+        }
         mask.push("serverSize");
         body.insert("serverSize".into(), json!(size));
     }

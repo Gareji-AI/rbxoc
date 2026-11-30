@@ -791,3 +791,140 @@ fn readme_examples_match_the_openapi_excerpt() {
         assert!(readme.contains(name.as_str().unwrap()));
     }
 }
+
+fn stdout_json(out: &Output) -> serde_json::Value {
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn api_show_reports_the_current_assets_scopes() {
+    // #96: the five Assets write paths and the operation poll need asset:write.
+    for (id, scopes) in [
+        ("asset.create", vec!["asset:write"]),
+        ("asset.update", vec!["asset:write"]),
+        ("asset.rollback", vec!["asset:write"]),
+        ("asset.archive", vec!["asset:write"]),
+        ("asset.operation", vec!["asset:write"]),
+        ("asset.get", vec!["asset:read"]),
+        ("asset.versions", vec!["asset:read"]),
+    ] {
+        let out = run(&["api", "show", id]);
+        assert!(out.status.success(), "{id}: {out:?}");
+        let json = stdout_json(&out);
+        assert_eq!(json["data"]["scopes"], serde_json::json!(scopes), "{id}");
+    }
+}
+
+#[test]
+fn config_accepts_every_documented_repository_before_authentication() {
+    // #97: every value of the official Repository enum reaches credential
+    // resolution; an unknown name still fails locally first.
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let excerpt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("tests/fixtures/openapi-example-contract.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let repositories = excerpt["repositories"].as_array().unwrap();
+    assert!(repositories.iter().any(|name| name == "DataCaptureConfig"));
+    for name in repositories {
+        let name = name.as_str().unwrap();
+        for leaf in ["get", "revisions"] {
+            let out = run(&["config", leaf, "--universe-id", "123", "--repository", name]);
+            assert_eq!(out.status.code(), Some(2), "{leaf} {name}: {out:?}");
+            assert_eq!(
+                stdout_json(&out)["error"]["code"],
+                "auth_missing",
+                "{leaf} {name}"
+            );
+        }
+    }
+    let out = run(&[
+        "config",
+        "get",
+        "--universe-id",
+        "123",
+        "--repository",
+        "UnknownConfig",
+    ]);
+    assert_eq!(stdout_json(&out)["error"]["code"], "invalid_repository");
+}
+
+#[test]
+fn documented_integer_ranges_are_enforced_by_the_argument_parser() {
+    // #93: int32 page sizes and int64 Robux values fail before credentials.
+    for args in [
+        vec![
+            "place",
+            "history",
+            "--place-id",
+            "1",
+            "--limit",
+            "2147483648",
+        ],
+        vec![
+            "event",
+            "list",
+            "--universe-id",
+            "1",
+            "--page-size",
+            "2147483648",
+        ],
+        vec![
+            "datastore",
+            "list",
+            "--universe-id",
+            "1",
+            "--store",
+            "s",
+            "--max-page-size",
+            "2147483648",
+        ],
+        vec![
+            "gamepass",
+            "create",
+            "--universe-id",
+            "1",
+            "--name",
+            "n",
+            "--price",
+            "9223372036854775808",
+        ],
+    ] {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(64), "{args:?}: {out:?}");
+        assert_eq!(
+            stdout_json(&out)["error"]["code"],
+            "usage_error",
+            "{args:?}"
+        );
+    }
+    // The boundary values still parse and proceed to credential resolution.
+    for args in [
+        vec![
+            "place",
+            "history",
+            "--place-id",
+            "1",
+            "--limit",
+            "2147483647",
+        ],
+        vec![
+            "gamepass",
+            "create",
+            "--universe-id",
+            "1",
+            "--name",
+            "n",
+            "--price",
+            "9223372036854775807",
+        ],
+    ] {
+        let out = run(&args);
+        assert_eq!(
+            stdout_json(&out)["error"]["code"],
+            "auth_missing",
+            "{args:?}"
+        );
+    }
+}
