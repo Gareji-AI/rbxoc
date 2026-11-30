@@ -801,7 +801,7 @@ async fn place_history_uses_documented_page_size_query() {
 }
 
 #[tokio::test]
-async fn rollback_sends_full_version_resource_as_documented_multipart_form() {
+async fn rollback_sends_full_version_resource_as_documented_json() {
     let server = Server::new(|_| {
         Reply::Json(
             200,
@@ -817,18 +817,11 @@ async fn rollback_sends_full_version_resource_as_documented_multipart_form() {
     let request = &requests[0];
     assert_eq!(request.method, "POST");
     assert_eq!(request.target, "/assets/v1/assets/123/versions:rollback");
-    assert!(
-        request
-            .header("content-type")
-            .unwrap()
-            .starts_with("multipart/form-data; boundary=")
-    );
-    assert!(
-        request
-            .body
-            .contains("name=\"assetVersion\"\r\n\r\nassets/123/versions/7\r\n")
-    );
-    assert_eq!(request.body.matches("Content-Disposition:").count(), 1);
+    // #94: RollbackAssetVersionRequest is declared only as application/json.
+    assert_eq!(request.header("content-type"), Some("application/json"));
+    assert!(!request.body.contains("Content-Disposition:"));
+    let body: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(body, json!({"assetVersion": "assets/123/versions/7"}));
     assert_eq!(out.data.as_ref().unwrap()["path"], "assets/123/versions/7");
     assert!(!out.summary.contains("operation"));
 }
@@ -1200,7 +1193,6 @@ async fn required_json_mutations_reject_malformed_and_empty_success_bodies() {
             cmd::datastore::set(&ctx, 123, "store", "entry", None, "1", false, cmd::datastore::ValueUpdate::default(), false).await,
             cmd::ordered_datastore::set(&ctx, 123, "store", "global", "entry", 1, false).await,
             cmd::ordered_datastore::increment(&ctx, 123, "store", "global", "entry", 1).await,
-            cmd::server::restart(&ctx, 123, false).await,
             cmd::config::patch_draft(&ctx, 123, "InExperienceConfig", "{}").await,
             cmd::config::overwrite(&ctx, 123, "InExperienceConfig", "{}").await,
             cmd::config::publish(&ctx, 123, "InExperienceConfig", Some("draft-hash"), None, None).await,
@@ -1216,7 +1208,7 @@ async fn required_json_mutations_reject_malformed_and_empty_success_bodies() {
             assert_eq!(out.error.as_ref().unwrap().code, "invalid_json", "{out:?}");
             assert!(!out.hints.is_empty());
         }
-        assert_eq!(server.captured().len(), 18);
+        assert_eq!(server.captured().len(), 17);
     }
 }
 
@@ -1535,49 +1527,51 @@ async fn asset_content_update_omits_metadata_mask_and_undocumented_parts() {
 }
 
 #[tokio::test]
-async fn asset_creation_sends_numeric_creator_ids() {
+async fn asset_creation_sends_creator_ids_as_decimal_strings() {
     let dir = tempfile::tempdir().unwrap();
     let model = dir.path().join("model.fbx");
     std::fs::write(&model, "synthetic Model content").unwrap();
     let server = Server::new(|_| Reply::Json(200, json!({"path": "operations/op-1"})));
     let ctx = server.ctx();
-    for (user, group) in [(Some(123u64), None), (None, Some(456u64))] {
+    // #95: AssetsUploadApi.Creator.userId / groupId are "decimal strings". A
+    // u64 above the int64 range is exact as a string, so it is sent as typed.
+    let large = i64::MAX as u64 + 1;
+    for (user, group) in [
+        (Some(123u64), None),
+        (None, Some(456u64)),
+        (Some(large), None),
+    ] {
         let out = cmd::asset::create(&ctx, &model, "Model", "", user, group, None).await;
         assert!(out.ok, "{out:?}");
     }
     let requests = server.captured();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     let first = requests[0].json_part("request");
-    assert_eq!(first["creationContext"]["creator"]["userId"], json!(123));
-    assert!(
-        first["creationContext"]["creator"]["userId"].is_number(),
-        "Creator.userId is integer/int64 in the official schema"
+    assert_eq!(
+        first["creationContext"]["creator"],
+        json!({"userId": "123"})
     );
     let second = requests[1].json_part("request");
-    assert_eq!(second["creationContext"]["creator"]["groupId"], json!(456));
-    assert!(second["creationContext"]["creator"]["groupId"].is_number());
+    assert_eq!(
+        second["creationContext"]["creator"],
+        json!({"groupId": "456"})
+    );
+    let third = requests[2].json_part("request");
+    assert_eq!(
+        third["creationContext"]["creator"]["userId"],
+        json!(large.to_string())
+    );
 }
 
 #[tokio::test]
-async fn asset_ids_above_the_int64_range_fail_before_any_request() {
-    let dir = tempfile::tempdir().unwrap();
-    let model = dir.path().join("model.fbx");
-    std::fs::write(&model, "synthetic Model content").unwrap();
+async fn asset_ids_above_the_int64_route_range_fail_before_any_request() {
     let server = Server::success();
     let ctx = server.ctx();
     let over = i64::MAX as u64 + 1;
-    for out in [
-        cmd::asset::create(&ctx, &model, "Model", "", Some(over), None, None).await,
-        cmd::asset::create(&ctx, &model, "Model", "", None, Some(over), None).await,
-        cmd::asset::update(&ctx, over, None, None, Some("Renamed"), None, None, &[]).await,
-    ] {
-        assert!(!out.ok, "{out:?}");
-        let code = out.error.unwrap().code;
-        assert!(
-            code == "invalid_creator_id" || code == "invalid_asset_id",
-            "unexpected code {code}"
-        );
-    }
+    // The `{assetId}` route parameter is integer/int64.
+    let out = cmd::asset::update(&ctx, over, None, None, Some("Renamed"), None, None, &[]).await;
+    assert!(!out.ok, "{out:?}");
+    assert_eq!(out.error.unwrap().code, "invalid_asset_id");
     assert!(server.captured().is_empty());
 }
 
@@ -2833,4 +2827,312 @@ async fn badge_create_sends_the_full_paid_form_or_nothing() {
     let out = cmd::badge::create(&rejected.ctx(), 123, request).await;
     assert_eq!(out.error.unwrap().code, "file_size_invalid");
     assert!(rejected.captured().is_empty());
+}
+
+#[tokio::test]
+async fn documented_empty_restart_response_is_a_success() {
+    // #89: RestartUniverseServersResponse is "Empty response. May later contain
+    // a status." An empty 2xx is the success receipt.
+    for body in ["", "  \n", "{}"] {
+        let server = Server::new(move |_| Reply::Raw(200, body.into()));
+        let out = cmd::server::restart(&server.ctx(), 123, false).await;
+        assert!(out.ok, "{body:?}: {out:?}");
+        assert_eq!(out.data, Some(json!({})), "{body:?}");
+        let requests = server.captured();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(requests[0].target, "/cloud/v2/universes/123:restartServers");
+        assert_eq!(requests[0].body, "{}");
+    }
+
+    // A non-empty body that is not JSON is still an unusable receipt for a
+    // mutation that was sent exactly once.
+    let server = Server::new(|_| Reply::Raw(200, "not json".into()));
+    let out = cmd::server::restart(&server.ctx(), 123, false).await;
+    assert_post_send_reconciliation(&server.captured(), &out, "invalid_json");
+
+    // --dry-run still uses only the read-only forecast endpoint.
+    let server = Server::success();
+    let out = cmd::server::restart(&server.ctx(), 123, true).await;
+    assert!(out.ok, "{out:?}");
+    let requests = server.captured();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(
+        requests[0].target,
+        "/server-management/v1/universes/123/restarts:forecast"
+    );
+}
+
+fn assert_read_outcome(requests: &[Request], out: &crate::output::Output) {
+    assert_eq!(requests.len(), 1, "{out:?}");
+    assert!(!out.ok, "{out:?}");
+    assert_eq!(out.error.as_ref().unwrap().code, "invalid_json", "{out:?}");
+    assert!(
+        out.hints
+            .iter()
+            .any(|hint| hint.contains("nothing was written") && hint.contains("safe")),
+        "{out:?}"
+    );
+    for hint in &out.hints {
+        assert!(
+            !hint.contains("sent at most once") && !hint.contains("mutation"),
+            "{} reported a read as a mutation: {hint}",
+            out.command
+        );
+    }
+}
+
+#[tokio::test]
+async fn read_with_unusable_body_is_not_reported_as_a_mutation() {
+    // #90: reads answered with an unusable 2xx body wrote nothing.
+    let server = Server::new(|_| Reply::Raw(200, "not json".into()));
+    let out = cmd::universe::get(&server.ctx(), 123).await;
+    assert_read_outcome(&server.captured(), &out);
+
+    let server = Server::new(|_| Reply::Raw(200, "not json".into()));
+    let out = cmd::thumbnail::list(&server.ctx(), 123, None).await;
+    assert_read_outcome(&server.captured(), &out);
+
+    // The read-only analytics POST is classified by its catalog entry too.
+    let server = Server::new(|_| Reply::Raw(200, "not json".into()));
+    let query = r#"{"metric":"DailyActiveUsers","granularity":"OneDay","startTime":"2026-10-01T00:00:00Z","endTime":"2026-10-08T00:00:00Z"}"#;
+    let out = cmd::analytics::metrics(&server.ctx(), 123, query).await;
+    assert_read_outcome(&server.captured(), &out);
+    assert_eq!(server.captured()[0].method, "POST");
+
+    // A mutation with the same unusable body keeps reconciliation guidance.
+    let server = Server::new(|_| Reply::Raw(200, "not json".into()));
+    let out = cmd::config::patch_draft(&server.ctx(), 123, "InExperienceConfig", "{}").await;
+    assert_post_send_reconciliation(&server.captured(), &out, "invalid_json");
+}
+
+#[tokio::test]
+async fn asset_read_queries_are_encoded_and_range_checked() {
+    // #91: readMask is one encoded query value.
+    let server = Server::new(|_| Reply::Json(200, json!({"displayName": "fixture"})));
+    let ctx = server.ctx();
+    let masks = [
+        "displayName,description",
+        "displayName&unexpected=1",
+        "a#b",
+        "a+b",
+        "100%",
+        "表示名",
+    ];
+    for mask in masks {
+        let out = cmd::asset::get(&ctx, 456, Some(mask)).await;
+        assert!(out.ok, "{mask}: {out:?}");
+    }
+    let out = cmd::asset::get(&ctx, 456, None).await;
+    assert!(out.ok, "{out:?}");
+    let requests = server.captured();
+    assert_eq!(requests.len(), masks.len() + 1);
+    let targets: Vec<&str> = requests.iter().map(|r| r.target.as_str()).collect();
+    assert_eq!(
+        targets,
+        [
+            "/assets/v1/assets/456?readMask=displayName%2Cdescription",
+            "/assets/v1/assets/456?readMask=displayName%26unexpected%3D1",
+            "/assets/v1/assets/456?readMask=a%23b",
+            "/assets/v1/assets/456?readMask=a%2Bb",
+            "/assets/v1/assets/456?readMask=100%25",
+            "/assets/v1/assets/456?readMask=%E8%A1%A8%E7%A4%BA%E5%90%8D",
+            "/assets/v1/assets/456",
+        ]
+    );
+    for (request, mask) in requests.iter().zip(masks) {
+        let url =
+            reqwest::Url::parse(&format!("http://fixture.invalid{}", request.target)).unwrap();
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        assert_eq!(pairs, [("readMask".to_string(), mask.to_string())]);
+        assert_eq!(url.fragment(), None);
+    }
+
+    // maxPageSize is documented as 1 to 50 inclusive.
+    let server = Server::new(|_| Reply::Json(200, json!({"assetVersions": []})));
+    let ctx = server.ctx();
+    for size in [0, 51, 1000, u32::MAX] {
+        let out = cmd::asset::versions(&ctx, 456, size).await;
+        assert!(!out.ok, "{size}: {out:?}");
+        assert_eq!(out.error.unwrap().code, "invalid_page_size");
+    }
+    assert!(server.captured().is_empty());
+    for size in [1, 20, 50] {
+        let out = cmd::asset::versions(&ctx, 456, size).await;
+        assert!(out.ok, "{size}: {out:?}");
+    }
+    let targets: Vec<String> = server.captured().into_iter().map(|r| r.target).collect();
+    assert_eq!(
+        targets,
+        [
+            "/assets/v1/assets/456/versions?maxPageSize=1",
+            "/assets/v1/assets/456/versions?maxPageSize=20",
+            "/assets/v1/assets/456/versions?maxPageSize=50",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn event_create_enforces_the_documented_range_and_closed_schema() {
+    // #92
+    let server = Server::new(|_| Reply::Json(200, json!({"id": "7"})));
+    let ctx = server.ctx();
+    let document = |start: &str, end: &str, extra: Option<(&str, Value)>| {
+        let mut body = json!({
+            "title": "Winter",
+            "subtitle": "Seasonal",
+            "startTime": start,
+            "endTime": end,
+            "visibility": "public",
+        });
+        if let Some((key, value)) = extra {
+            body[key] = value;
+        }
+        body.to_string()
+    };
+    for rejected in [
+        document("2026-12-08T00:00:00.000Z", "2026-12-01T00:00:00.000Z", None),
+        document("soon", "later", None),
+        document(
+            "2026-12-01T00:00:00.000Z",
+            "2026-12-08T00:00:00.000Z",
+            Some(("contentVisibility", json!("public"))),
+        ),
+    ] {
+        let out = cmd::event::create(&ctx, 123, &rejected).await;
+        assert!(!out.ok, "{rejected}");
+        assert_eq!(out.error.unwrap().code, "invalid_document", "{rejected}");
+    }
+    assert!(server.captured().is_empty());
+
+    let valid = document("2026-12-01T00:00:00.000Z", "2026-12-08T00:00:00.000Z", None);
+    let out = cmd::event::create(&ctx, 123, &valid).await;
+    assert!(out.ok, "{out:?}");
+    let requests = server.captured();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(
+        serde_json::from_str::<Value>(&requests[0].body).unwrap(),
+        serde_json::from_str::<Value>(&valid).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn documented_numeric_bounds_fail_before_sending() {
+    // #93: QueryRequest.limit / DimensionValuesRequest.limit are int32 >= 1.
+    let server = Server::new(|_| {
+        Reply::Json(
+            202,
+            json!({"path": "operations/metrics/abc", "done": false}),
+        )
+    });
+    let ctx = server.ctx();
+    let metrics = |limit: &str| {
+        format!(
+            r#"{{"metric":"DailyActiveUsers","granularity":"OneDay","startTime":"2026-10-01T00:00:00Z","endTime":"2026-10-08T00:00:00Z","limit":{limit}}}"#
+        )
+    };
+    let dimensions = |limit: &str| {
+        format!(
+            r#"{{"metric":"DailyActiveUsers","dimensions":["Country"],"startTime":"2026-10-01T00:00:00Z","endTime":"2026-10-08T00:00:00Z","limit":{limit}}}"#
+        )
+    };
+    let rejected_limits = [
+        "0",
+        "-1",
+        "2147483648",
+        "10000000000",
+        "1.5",
+        r#""10""#,
+        "true",
+    ];
+    for limit in rejected_limits {
+        let out = cmd::analytics::metrics(&ctx, 123, &metrics(limit)).await;
+        assert_eq!(
+            out.error.as_ref().map(|e| e.code),
+            Some("invalid_query"),
+            "{limit}: {out:?}"
+        );
+        let out = cmd::analytics::dimensions(&ctx, 123, &dimensions(limit)).await;
+        assert_eq!(
+            out.error.as_ref().map(|e| e.code),
+            Some("invalid_query"),
+            "{limit}: {out:?}"
+        );
+    }
+    assert!(server.captured().is_empty());
+    for limit in ["1", "2147483647", "null"] {
+        let out = cmd::analytics::metrics(&ctx, 123, &metrics(limit)).await;
+        assert!(out.ok, "{limit}: {out:?}");
+        let out = cmd::analytics::dimensions(&ctx, 123, &dimensions(limit)).await;
+        assert!(out.ok, "{limit}: {out:?}");
+    }
+    let requests = server.captured();
+    assert_eq!(requests.len(), 6);
+    let sent = ["1", "1", "2147483647", "2147483647", "null", "null"];
+    for (request, limit) in requests.iter().zip(sent) {
+        let body: Value = serde_json::from_str(&request.body).unwrap();
+        assert_eq!(body["limit"], serde_json::from_str::<Value>(limit).unwrap());
+    }
+
+    // Place.serverSize is int32.
+    // Rejected sizes send nothing, so the accepted ones are requests 1 and 2.
+    let place = Server::new(|count| {
+        let size = if count == 1 { 1 } else { i32::MAX };
+        Reply::Json(200, json!({"displayName": "n", "serverSize": size}))
+    });
+    for size in [3_000_000_000u32, i32::MAX as u32 + 1, u32::MAX] {
+        let out = cmd::place::update(&place.ctx(), 123, 456, None, None, Some(size)).await;
+        assert_eq!(
+            out.error.as_ref().map(|e| e.code),
+            Some("invalid_value"),
+            "{size}: {out:?}"
+        );
+    }
+    assert!(place.captured().is_empty());
+    for size in [1, i32::MAX as u32] {
+        let out = cmd::place::update(&place.ctx(), 123, 456, None, None, Some(size)).await;
+        assert!(out.ok, "{size}: {out:?}");
+    }
+    let requests = place.captured();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body, r#"{"serverSize":1}"#);
+    assert_eq!(requests[1].body, r#"{"serverSize":2147483647}"#);
+}
+
+#[tokio::test]
+async fn asset_permission_hints_name_the_current_scopes() {
+    // #96: every Assets write operation, and asset operation, needs asset:write
+    // only; the reads stay asset:read.
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("model.fbx");
+    std::fs::write(&model, "synthetic Model content").unwrap();
+    let denied = Server::new(|_| Reply::Json(403, json!({"message": "permission denied"})));
+    let ctx = denied.ctx();
+    let permission_hint = |out: &crate::output::Output| -> String {
+        out.hints
+            .iter()
+            .find(|hint| hint.contains("Permissions:"))
+            .cloned()
+            .unwrap_or_else(|| panic!("{} has no permission hint: {out:?}", out.command))
+    };
+    for out in [
+        cmd::asset::create(&ctx, &model, "Model", "", Some(1), None, None).await,
+        cmd::asset::rollback(&ctx, 456, 7).await,
+        cmd::asset::archive(&ctx, 456).await,
+        cmd::asset::operation(&ctx, "op-1").await,
+    ] {
+        let hint = permission_hint(&out);
+        assert!(hint.contains("asset:write"), "{hint}");
+        assert!(!hint.contains("asset:read"), "{hint}");
+    }
+    for out in [
+        cmd::asset::get(&ctx, 456, None).await,
+        cmd::asset::versions(&ctx, 456, 20).await,
+    ] {
+        let hint = permission_hint(&out);
+        assert!(hint.contains("asset:read"), "{hint}");
+        assert!(!hint.contains("asset:write"), "{hint}");
+    }
 }

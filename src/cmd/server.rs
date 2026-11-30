@@ -300,7 +300,10 @@ pub async fn restart(ctx: &Ctx, universe_id: u64, dry_run: bool) -> Output {
                 let err = crate::auth::error_from_response(resp).await;
                 return failure_for_endpoint("server restart", "server.restart", err, &ctx.auth);
             }
-            let data = match ctx.json_or_error(resp).await {
+            // `RestartUniverseServersResponse` is documented as "Empty response.
+            // May later contain a status.", so no body is the success receipt.
+            // A non-empty body must still be JSON.
+            let data = match ctx.optional_json_or_error(resp).await {
                 Ok(data) => data,
                 Err(err) => {
                     return failure_for_endpoint(

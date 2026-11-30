@@ -251,15 +251,42 @@ impl Ctx {
         })?;
         // This helper requires a JSON success body. Documented no-body
         // operations use send_empty instead; an empty 200 is not valid JSON.
-        serde_json::from_str(&text).map_err(|e| ErrorBody {
-            code: "invalid_json",
-            message: format!("the response is not JSON: {e}"),
-            status: None,
-            detail: Some(text.chars().take(400).collect()),
-
-            refs: None,
-        })
+        parse_json_body(&text)
     }
+
+    /// For operations whose documented success body is an empty object that
+    /// the provider may send as no body at all (`RestartUniverseServersResponse`
+    /// is "Empty response. May later contain a status."). An empty or
+    /// whitespace-only 2xx becomes `{}`; any other body must still be JSON.
+    pub async fn optional_json_or_error(
+        &self,
+        resp: reqwest::Response,
+    ) -> Result<Value, ErrorBody> {
+        if !resp.status().is_success() {
+            return Err(auth::error_from_response(resp).await);
+        }
+        let text = resp.text().await.map_err(|e| ErrorBody {
+            code: "read_error",
+            message: format!("cannot read the response: {e}"),
+            status: None,
+            detail: None,
+            refs: None,
+        })?;
+        if text.trim().is_empty() {
+            return Ok(Value::Object(serde_json::Map::new()));
+        }
+        parse_json_body(&text)
+    }
+}
+
+fn parse_json_body(text: &str) -> Result<Value, ErrorBody> {
+    serde_json::from_str(text).map_err(|e| ErrorBody {
+        code: "invalid_json",
+        message: format!("the response is not JSON: {e}"),
+        status: None,
+        detail: Some(text.chars().take(400).collect()),
+        refs: None,
+    })
 }
 
 fn unknown_mutation_error(status: Option<u16>, detail: String) -> ErrorBody {
@@ -272,12 +299,13 @@ fn unknown_mutation_error(status: Option<u16>, detail: String) -> ErrorBody {
     }
 }
 
-/// Whether a request that uses a non-safe HTTP method can write anything.
+/// Whether a request can write anything: a non-safe HTTP method sent through
+/// `send_read_only`, or an endpoint whose catalog entry is not `mutating`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestIntent {
     /// May change provider state. A transient failure is an unknown mutation.
     Mutating,
-    /// Reads through a non-safe method. Sent once, but nothing was written.
+    /// Writes nothing. A non-safe method is still sent once.
     ReadOnly,
 }
 
@@ -334,9 +362,11 @@ fn backoff_ms(attempt: u32, headers: &reqwest::header::HeaderMap) -> u64 {
 // Failing after a mutation was sent is not an input problem. The
 // response-validation codes are recognized here.
 
-/// Codes for a mutation that was already sent once, where the response could
-/// not be used as a success receipt. A caller must reconcile the target instead
-/// of correcting CLI input and resubmitting.
+/// Codes for a request that already reached the provider, where the response
+/// could not be used as a success receipt. For a mutation the caller must
+/// reconcile the target instead of correcting CLI input and resubmitting; for a
+/// read (`failure_for_endpoint` on a non-mutating endpoint) nothing was written
+/// and repeating the read is safe.
 pub(crate) fn is_post_send_validation(error_code: &str) -> bool {
     matches!(
         error_code,
@@ -369,6 +399,27 @@ pub fn failure(command: &str, error: ErrorBody) -> Output {
 
 /// Failure output that names the credential family actually sent.
 pub fn failure_with_auth(command: &str, error: ErrorBody, auth_kind: &str) -> Output {
+    classified_failure(command, error, auth_kind, RequestIntent::Mutating)
+}
+
+/// What the failed request could have done to provider state, from the
+/// catalog entry of the endpoint it targeted. A read (a GET, or the read-only
+/// analytics query POST) writes nothing, so an unusable success body is not an
+/// unconfirmed mutation. Anything else, including an unknown endpoint id, keeps
+/// the conservative mutation classification.
+fn endpoint_intent(endpoint_id: &str) -> RequestIntent {
+    match crate::catalog::find(endpoint_id) {
+        Some(entry) if !entry.mutating && entry.method != "LOCAL" => RequestIntent::ReadOnly,
+        _ => RequestIntent::Mutating,
+    }
+}
+
+fn classified_failure(
+    command: &str,
+    error: ErrorBody,
+    auth_kind: &str,
+    intent: RequestIntent,
+) -> Output {
     let mut hints = Vec::new();
     if matches!(
         error.code,
@@ -383,6 +434,14 @@ pub fn failure_with_auth(command: &str, error: ErrorBody, auth_kind: &str) -> Ou
     } else if error.code == "read_outcome_unknown" {
         hints.push("This was a read-only query: nothing was written, so running the same read again is safe".into());
         hints.push("Automatic retries stay disabled for non-safe HTTP methods even when the operation is read-only".into());
+    } else if is_post_send_validation(error.code) && intent == RequestIntent::ReadOnly {
+        // A read answered with a success status but an unusable body. Nothing
+        // was written, and a GET may already have been replayed by --retry, so
+        // the mutation-only "sent at most once" guidance does not apply.
+        hints.push(
+            "This was a read: nothing was written, so running the same read again is safe".into(),
+        );
+        hints.push("The provider answered with a success status, but its body could not be used as the documented result".into());
     } else if is_post_send_validation(error.code) {
         // The mutation was sent at most once and the provider answered. The
         // response is unusable as a success receipt, but correcting CLI input
@@ -470,7 +529,7 @@ pub fn failure_for_endpoint(
     auth: &Auth,
 ) -> Output {
     let error = open_cloud_errors::apply_endpoint_context(error, endpoint_id, auth.kind());
-    let mut out = failure_with_auth(command, error, auth.kind());
+    let mut out = classified_failure(command, error, auth.kind(), endpoint_intent(endpoint_id));
     let Some(err) = out.error.as_ref() else {
         return out;
     };

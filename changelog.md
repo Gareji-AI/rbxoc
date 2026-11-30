@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+- `server restart` treats an empty `2xx` as the documented success
+  (`RestartUniverseServersResponse` is "Empty response. May later contain a
+  status.") and returns `data: {}`. A non-empty body that is not JSON still fails
+  with `invalid_json` and reconcile-first hints. (#89)
+- A read whose `2xx` body cannot be used (`invalid_json` / `read_error` from a
+  GET or the read-only analytics POST) now says nothing was written and the read
+  is safe to repeat, instead of reporting an unconfirmed mutation. The
+  classification comes from the endpoint's catalog entry, not the error code;
+  mutations keep reconciliation-only guidance. (#90)
+- `asset get --read-mask` sends the mask as one encoded `readMask` value, so
+  `&`, `#`, `+`, `%` and non-ASCII input cannot change the request.
+  `asset versions --max-page-size` rejects values outside the documented 1–50
+  with `invalid_page_size` before sending. (#91)
+- `event create` rejects unparseable `startTime` / `endTime`, an `endTime` that
+  is not after `startTime`, and fields outside `CreateGameEventRequest`
+  (`additionalProperties: false`) locally with `invalid_document`. (#92)
+- `analytics metrics` / `analytics dimensions` reject a `limit` that is not an
+  integer from 1 to 2147483647 with `invalid_query`; `place update
+  --server-size` rejects values above the int32 range with `invalid_value`.
+  int32 page sizes and int64 Robux values are range-checked by the argument
+  parser, and `docs/open-cloud-coverage.md` lists every bound and what stays
+  unbounded. (#93)
+- `asset rollback` posts the documented `RollbackAssetVersionRequest` as
+  `application/json` instead of `multipart/form-data`. (#94)
+- `asset create` sends `creationContext.creator.userId` / `groupId` as decimal
+  strings, matching the current `AssetsUploadApi.Creator` schema. The creator
+  int64 range check is gone; the update `assetId` stays a JSON number and keeps
+  the `{assetId}` route's int64 check. (#95)
+- `asset create`, `update`, `rollback`, `archive` and `operation` advertise
+  `asset:write` only, matching the current operation scopes, so `api show` and
+  403 permission hints name the right scope. The auth/permission fixture was
+  refreshed from the 2026-11-30 document. (#96)
+- `config *` accepts the `DataCaptureConfig` repository, and a test pins the
+  accepted list to the official `Repository` enum. (#97)
+
 ## 0.8.0
 
 - `.env` credential lookup is bounded by the project root (the nearest ancestor

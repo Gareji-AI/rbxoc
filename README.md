@@ -386,10 +386,13 @@ covered by offline wire tests, not live provider verification.
 Supported formats (20 MB per request): `.fbx` `.gltf` `.glb` `.rbxm` `.rbxmx` (Model), `.png` `.jpeg` `.bmp` `.tga` (Decal image uploads), `.mp3` `.ogg` `.wav` `.flac`, `.mp4` `.mov`.
 
 The multipart `request` part follows the documented schema types:
-`creationContext.creator.userId` / `groupId` and the update `assetId` are JSON
-numbers (`integer`/`int64`), while `icon` and `previews[].asset` stay
-resource-path strings. An ID above the signed int64 range fails locally before
-any upload.
+`creationContext.creator.userId` / `groupId` are decimal strings
+(`AssetsUploadApi.Creator` documents "the user ID as a decimal string", and the
+create code sample quotes it). The update `assetId` stays a JSON number, as in
+the documented content-only update sample, and an asset ID above the signed
+int64 range of the `{assetId}` route parameter fails locally before any upload.
+`icon` and `previews[].asset` stay resource-path strings. `asset rollback`
+posts JSON, not multipart.
 
 **Decal ID is not Image ID.** An image upload's completed `assetId` remains
 the original Decal ID; rbxoc never silently redefines it. For ImageLabel or
@@ -565,8 +568,11 @@ rbxoc server restart --universe-id 123 --dry-run
 `server restart --dry-run` calls the same read-only GET forecast endpoint as
 `restart-forecast`; it never sends a restart mutation. Without `--dry-run`,
 `server restart` requests an actual restart and is sent at most once. The
-restart body is `{}`. Config restore and asset archive declare no body, so
-those posts send no JSON object.
+restart body is `{}`. The documented success response
+(`RestartUniverseServersResponse`) is an empty object, so a `2xx` with no body
+is reported as a successful restart with `data: {}`; a non-empty body that is
+not JSON fails with `invalid_json` and reconcile-first hints. Config restore
+and asset archive declare no body, so those posts send no JSON object.
 
 `--limit` is `MaxPageSize` (1–100), not a client-side trim. `0` or `--full`
 follows `nextPageToken` with `MaxPageSize=100`. A later page uses
@@ -668,7 +674,7 @@ rbxoc config revisions --universe-id 123 --repository InExperienceConfig
 Repository names are the public enum (`InExperienceConfig`,
 `RecommendationServicesConfig`, `DataStoresConfig`, `ExtendedServicesConfig`,
 `LeaderboardsConfig`, `ExperienceUserConfig`, `JourneysConfig`,
-`AntiCheatConfig`). Draft documents accept only `draftHash`, `entries`, and
+`AntiCheatConfig`, `DataCaptureConfig`). Draft documents accept only `draftHash`, `entries`, and
 `conditionalRules`. Invalid names and unknown fields fail before authentication.
 Editing a draft never changes live values. `config publish` requires the
 reviewed `--draft-hash`, and may include `--message` and
@@ -737,18 +743,20 @@ Missing or invalid confirmation sends nothing.
 changes only the price; sale state changes only with `--is-for-sale true` or
 `--is-for-sale false`.
 
-Alert and event bodies are provider-defined JSON, passed through
-verbatim rather than re-declared here. `universe publish-message` sends the
+Alert bodies and `event update` documents are provider-defined JSON, passed
+through verbatim rather than re-declared here. `universe publish-message` sends the
 exact string in `{"message":"..."}`. A JSON string such as `"hello"` is
 unwrapped once; object-shaped text is not parsed into a new document. The
 limit is 1,024 characters.
 
-`event create` does check the fields the virtual-events service requires, so an
-incomplete document fails locally with `invalid_document` and sends nothing.
-`title` and `subtitle` must be non-empty, `startTime` and `endTime` are
-required (`endTime` after `startTime`), and `visibility` must be `public` or
-`private`. `moderated` is server-managed and rejected. `event update` still
-forwards the document verbatim.
+`event create` does check the documented `CreateGameEventRequest` rules, so an
+incomplete or out-of-schema document fails locally with `invalid_document` and
+sends nothing. Only the schema's fields are accepted (it declares
+`additionalProperties: false`), `title` and `subtitle` must be non-empty,
+`startTime` and `endTime` must be RFC 3339 timestamps with `endTime` strictly
+after `startTime`, and `visibility` must be `public` or `private`. `moderated`
+is server-managed and rejected. Other field values are left to the provider.
+`event update` still forwards the document verbatim.
 
 ### Asset permissions
 
