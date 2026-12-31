@@ -496,10 +496,19 @@ pub enum ServerCommand {
         #[arg(long)]
         page_token: Option<String>,
     },
-    /// Restart servers
+    /// Restart servers running older place versions, immediately unless `--delay-minutes` is set
     Restart {
         #[arg(long)]
         universe_id: u64,
+        /// Keep servers up for this many minutes (1-60) while matchmaking to them stops
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=60))]
+        delay_minutes: Option<u32>,
+        /// Restart only this place. Repeat for several; omit for every active place
+        #[arg(long = "place-id", value_name = "PLACE_ID", value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
+        place_ids: Vec<u64>,
+        /// Also restart servers already running the latest version
+        #[arg(long)]
+        all_versions: bool,
         /// Only forecast the impact
         #[arg(long)]
         dry_run: bool,
@@ -1746,8 +1755,18 @@ impl Cli {
                 }
                 ServerCommand::Restart {
                     universe_id,
+                    delay_minutes,
+                    place_ids,
+                    all_versions,
                     dry_run,
-                } => cmd::server::restart(&ctx, universe_id, dry_run).await,
+                } => {
+                    let options = cmd::server::RestartOptions {
+                        delay_minutes,
+                        place_ids,
+                        all_versions,
+                    };
+                    cmd::server::restart(&ctx, universe_id, &options, dry_run).await
+                }
                 ServerCommand::RestartForecast { universe_id } => {
                     cmd::server::restart_forecast(&ctx, universe_id).await
                 }
@@ -2888,6 +2907,40 @@ mod asset_workflow_tests {
             "check"
         ]));
         assert!(!argv_has_api_key_flag(["--", "--api-key", "value"]));
+    }
+
+    #[test]
+    fn server_restart_enforces_the_documented_delay_range() {
+        let parse = |extra: &[&'static str]| {
+            let mut args = vec!["rbxoc", "server", "restart", "--universe-id", "123"];
+            args.extend(extra);
+            Cli::try_parse_from(args)
+        };
+        for minutes in ["1", "60"] {
+            assert!(parse(&["--delay-minutes", minutes]).is_ok(), "{minutes}");
+        }
+        for minutes in ["0", "61", "-1", "1.5"] {
+            assert!(parse(&["--delay-minutes", minutes]).is_err(), "{minutes}");
+        }
+        let cli = parse(&["--place-id", "456", "--place-id", "789", "--all-versions"]).unwrap();
+        let Command::Server(ServerArgs {
+            command:
+                ServerCommand::Restart {
+                    delay_minutes,
+                    place_ids,
+                    all_versions,
+                    dry_run,
+                    ..
+                },
+        }) = cli.command
+        else {
+            panic!("expected server restart");
+        };
+        assert_eq!(delay_minutes, None);
+        assert_eq!(place_ids, [456, 789]);
+        assert!(all_versions);
+        assert!(!dry_run);
+        assert!(parse(&["--place-id", "0"]).is_err());
     }
 
     #[tokio::test]

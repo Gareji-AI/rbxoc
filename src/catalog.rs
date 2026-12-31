@@ -283,7 +283,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
         auth: &[ApiKey, OAuth],
         scopes: &["universe:write"],
         mutating: true,
-        note: "Use forecast first to check the impact.",
+        note: "Use forecast first to check the impact. Restarts outdated versions immediately by default; bleedOffServers with bleedOffDurationMinutes (1-60) delays the shutdown.",
     },
     Endpoint {
         id: "server.restart-forecast",

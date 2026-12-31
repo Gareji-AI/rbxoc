@@ -135,6 +135,8 @@ the wire unchanged (no conversion, no clamping).
 | `asset versions --max-page-size` | `maxPageSize` 1–50 inclusive | Otherwise `invalid_page_size` |
 | `server list` / `server logs --limit` | `MaxPageSize` 0–100 / 1–100 | 1–100, or 0 / `--full` to follow pages; otherwise `invalid_limit` |
 | `place history --limit`, `event list --page-size`, `datastore list --max-page-size`, `ordered-datastore list --page-size` | `int32` | 0 to 2147483647 (argument parser, `usage_error`) |
+| `server restart --delay-minutes` | `bleedOffDurationMinutes` 1–60 | 1 to 60 (argument parser, `usage_error`) |
+| `server restart --place-id` | `placeIds` items `int64` | 1 to 9223372036854775807 (argument parser, `usage_error`) |
 | `gamepass create/update --price`, `devproduct create --price`, `badge create --expected-cost` | `int64` | 0 to 9223372036854775807 (argument parser, `usage_error`) |
 | `ordered-datastore set --value`, `ordered-datastore increment --amount` | `int64` | The argument type is `i64`, so every accepted value is in range |
 | `asset update --asset-id` | `{assetId}` route parameter `int64` | 1 to 9223372036854775807; otherwise `invalid_asset_id` |

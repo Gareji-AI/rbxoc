@@ -282,18 +282,57 @@ fn extract_log_entries(data: &Value) -> Vec<Value> {
     Vec::new()
 }
 
+/// Caller-selected fields of `RestartUniverseServersRequest`.
+#[derive(Debug, Default)]
+pub struct RestartOptions {
+    /// Bleed-off duration. The argument parser enforces the documented 1-60.
+    pub delay_minutes: Option<u32>,
+    /// Empty means every active place in the universe.
+    pub place_ids: Vec<u64>,
+    pub all_versions: bool,
+}
+
+impl RestartOptions {
+    /// Only selected fields are sent; the provider defaults cover the rest
+    /// (every active place, outdated versions only, immediate shutdown).
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        if !self.place_ids.is_empty() {
+            body.insert("placeIds".into(), json!(self.place_ids));
+        }
+        if self.all_versions {
+            body.insert("closeAllVersions".into(), json!(true));
+        }
+        if let Some(minutes) = self.delay_minutes {
+            // The duration is only read when bleed-off is enabled.
+            body.insert("bleedOffServers".into(), json!(true));
+            body.insert("bleedOffDurationMinutes".into(), json!(minutes));
+        }
+        Value::Object(body)
+    }
+}
+
 /// Trigger a universe server restart.
-pub async fn restart(ctx: &Ctx, universe_id: u64, dry_run: bool) -> Output {
+pub async fn restart(
+    ctx: &Ctx,
+    universe_id: u64,
+    options: &RestartOptions,
+    dry_run: bool,
+) -> Output {
+    let body = options.body();
     if dry_run {
         let mut out = restart_forecast(ctx, universe_id).await;
         out.command = "server restart".into();
         return out.with_hints(vec![
             "Drop --dry-run to request a real restart after reviewing the forecast".into(),
+            format!(
+                "The real request would send {body}. The forecast covers the universe and does not take these options"
+            ),
             "This is a high-impact operation. Confirm the target first".into(),
         ]);
     }
     let path = format!("/cloud/v2/universes/{universe_id}:restartServers");
-    let req = ctx.client.post(ctx.url(&path)).json(&json!({}));
+    let req = ctx.client.post(ctx.url(&path)).json(&body);
     match ctx.send(req).await {
         Ok(resp) => {
             if !resp.status().is_success() {
@@ -314,7 +353,19 @@ pub async fn restart(ctx: &Ctx, universe_id: u64, dry_run: bool) -> Output {
                     );
                 }
             };
-            Output::success("server restart", "Requested a server restart", Some(data))
+            match options.delay_minutes {
+                Some(minutes) => Output::success(
+                    "server restart",
+                    format!("Requested a server restart with a {minutes}-minute delay"),
+                    Some(data),
+                )
+                .with_hints(vec![
+                    "Matchmaking to the affected servers stops now; they shut down after the delay"
+                        .into(),
+                    "Open Cloud documents no operation that cancels a requested restart".into(),
+                ]),
+                None => Output::success("server restart", "Requested a server restart", Some(data)),
+            }
         }
         Err(err) => failure_for_endpoint("server restart", "server.restart", err, &ctx.auth),
     }
