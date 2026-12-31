@@ -15,7 +15,7 @@ Unofficial; not affiliated with or endorsed by Roblox.
 
 Announcement: [rbxoc on the Roblox DevForum](https://devforum.roblox.com/t/rbxoc-a-cli-for-the-roblox-open-cloud-api/4959453).
 
-Current release: **0.8.0**. See [changelog.md](changelog.md) and the
+Current release: **0.9.0**. See [changelog.md](changelog.md) and the
 [GitHub releases](https://github.com/Gareji-AI/rbxoc/releases) for what changed.
 
 ## Setup
@@ -30,7 +30,7 @@ One Open Cloud API key per game. rbxoc reads it from that project's `.env`.
 # rokit.toml
 [tools]
 rojo = "rojo-rbx/rojo@7.7.1"
-rbxoc = "Gareji-AI/rbxoc@0.8.0"
+rbxoc = "Gareji-AI/rbxoc@0.9.0"
 ```
 
 ```bash
@@ -257,7 +257,7 @@ to set up. Pin it next to `rojo`, `stylua`, and `selene` in the same file:
 # rokit.toml
 [tools]
 rojo = "rojo-rbx/rojo@7.7.1"
-rbxoc = "Gareji-AI/rbxoc@0.8.0"
+rbxoc = "Gareji-AI/rbxoc@0.9.0"
 ```
 
 ```bash
@@ -269,14 +269,14 @@ Rokit's `aftman.toml` and `foreman.toml` compatibility also works, so an
 existing project does not have to migrate first. Rokit requires an **exact**
 version; a requirement like `^0.6` is rejected.
 
-`0.8.0` carries `windows-x86_64`, `linux-x86_64`, `macos-aarch64`, and
+`0.9.0` carries `windows-x86_64`, `linux-x86_64`, `macos-aarch64`, and
 `macos-x86_64` archives, each with a `.sha256` sidecar. `macos-x86_64` was
 added after `0.6.0`. **Rokit 1.2.0 does not read the sidecar.** Verify it
 yourself if you need integrity beyond a pinned version, a GitHub Release, and
 Rokit's own trust prompt:
 
 ```bash
-sha256sum -c rbxoc-0.8.0-linux-x86_64.tar.gz.sha256
+sha256sum -c rbxoc-0.9.0-linux-x86_64.tar.gz.sha256
 ```
 
 ### From crates.io
@@ -562,13 +562,27 @@ and a result with no confirmed deletion fails as `thumbnail_delete_failed`.
 rbxoc server list --universe-id 123 --place-id 456 --version 12
 rbxoc server logs --universe-id 123 --place-id 456 --version 12 --job-id <jobId> --limit 100
 rbxoc server restart-forecast --universe-id 123
-rbxoc server restart --universe-id 123 --dry-run
+rbxoc server restart --universe-id 123 --delay-minutes 60 --dry-run
+rbxoc server restart --universe-id 123 --delay-minutes 60
 ```
 
 `server restart --dry-run` calls the same read-only GET forecast endpoint as
 `restart-forecast`; it never sends a restart mutation. Without `--dry-run`,
-`server restart` requests an actual restart and is sent at most once. The
-restart body is `{}`. The documented success response
+`server restart` requests an actual restart and is sent at most once.
+
+By default only servers running older place versions restart, in every active
+place, and they start shutting down immediately. These options change that:
+
+| Option | Request field | Effect |
+| --- | --- | --- |
+| `--delay-minutes <1-60>` | `bleedOffServers: true`, `bleedOffDurationMinutes` | Matchmaking to the affected servers stops, and they stay up for that long before shutting down |
+| `--place-id <id>` (repeatable) | `placeIds` | Only these places |
+| `--all-versions` | `closeAllVersions: true` | Also restarts servers already on the latest version |
+
+Only the fields you select are sent, so the body is `{}` with no options.
+`--dry-run` prints the body the same options would send; the forecast itself
+always covers the whole universe. Open Cloud documents no operation that cancels
+a requested restart. The documented success response
 (`RestartUniverseServersResponse`) is an empty object, so a `2xx` with no body
 is reported as a successful restart with `data: {}`; a non-empty body that is
 not JSON fails with `invalid_json` and reconcile-first hints. Config restore

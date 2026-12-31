@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
+- `server restart` can delay the shutdown: `--delay-minutes <1-60>` sends
+  `bleedOffServers` and `bleedOffDurationMinutes`, so matchmaking to the affected
+  servers stops while current players finish. `--place-id` (repeatable) and
+  `--all-versions` send `placeIds` and `closeAllVersions`. Without options the
+  request is unchanged (`{}`: outdated versions only, immediately), and
+  `--dry-run` shows the body that would be sent.
 - `server restart` treats an empty `2xx` as the documented success
   (`RestartUniverseServersResponse` is "Empty response. May later contain a
   status.") and returns `data: {}`. A non-empty body that is not JSON still fails

@@ -358,7 +358,7 @@ async fn mutation(ctx: &Ctx, operation: &str) -> crate::output::Output {
         "message" => cmd::universe::publish_message(ctx, 123, "test", "{}").await,
         "create" => cmd::event::create(ctx, 123, &valid_event_document()).await,
         "badge" => cmd::badge::create(ctx, 123, paid_badge("Test", "Test", Some("user"))).await,
-        "restart" => cmd::server::restart(ctx, 123, false).await,
+        "restart" => cmd::server::restart(ctx, 123, &Default::default(), false).await,
         _ => unreachable!(),
     }
 }
@@ -498,7 +498,7 @@ async fn replay_safe_reads_keep_bounded_retries() {
 #[tokio::test]
 async fn restart_dry_run_is_a_read_only_forecast() {
     let server = Server::success();
-    let out = cmd::server::restart(&server.ctx(), 123, true).await;
+    let out = cmd::server::restart(&server.ctx(), 123, &Default::default(), true).await;
     assert!(out.ok, "{out:?}");
     assert_eq!(out.command, "server restart");
     assert!(out.summary.contains("forecast"));
@@ -512,7 +512,7 @@ async fn restart_dry_run_is_a_read_only_forecast() {
     assert!(requests[0].body.is_empty());
 
     let failed = Server::new(|_| Reply::Json(503, json!({})));
-    let out = cmd::server::restart(&failed.ctx(), 123, true).await;
+    let out = cmd::server::restart(&failed.ctx(), 123, &Default::default(), true).await;
     assert!(!out.ok);
     assert_eq!(out.command, "server restart");
     let requests = failed.captured();
@@ -524,7 +524,7 @@ async fn restart_dry_run_is_a_read_only_forecast() {
 #[tokio::test]
 async fn real_restart_omits_the_unsupported_dry_run_field() {
     let server = Server::success();
-    let out = cmd::server::restart(&server.ctx(), 123, false).await;
+    let out = cmd::server::restart(&server.ctx(), 123, &Default::default(), false).await;
     assert!(out.ok);
     assert_eq!(out.summary, "Requested a server restart");
     let requests = server.captured();
@@ -535,6 +535,71 @@ async fn real_restart_omits_the_unsupported_dry_run_field() {
         serde_json::from_str::<Value>(&requests[0].body).unwrap(),
         json!({})
     );
+}
+
+#[tokio::test]
+async fn restart_options_map_to_the_documented_request_fields() {
+    use cmd::server::RestartOptions;
+    for (options, expected) in [
+        (
+            RestartOptions {
+                delay_minutes: Some(60),
+                ..Default::default()
+            },
+            json!({"bleedOffServers": true, "bleedOffDurationMinutes": 60}),
+        ),
+        (
+            RestartOptions {
+                all_versions: true,
+                ..Default::default()
+            },
+            json!({"closeAllVersions": true}),
+        ),
+        (
+            RestartOptions {
+                delay_minutes: Some(1),
+                place_ids: vec![456, 789],
+                all_versions: true,
+            },
+            json!({
+                "placeIds": [456, 789],
+                "closeAllVersions": true,
+                "bleedOffServers": true,
+                "bleedOffDurationMinutes": 1,
+            }),
+        ),
+    ] {
+        let server = Server::success();
+        let out = cmd::server::restart(&server.ctx(), 123, &options, false).await;
+        assert!(out.ok, "{out:?}");
+        assert_eq!(
+            out.summary.contains("delay"),
+            options.delay_minutes.is_some()
+        );
+        let requests = server.captured();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(requests[0].target, "/cloud/v2/universes/123:restartServers");
+        assert_eq!(
+            serde_json::from_str::<Value>(&requests[0].body).unwrap(),
+            expected
+        );
+
+        // A dry run shows the same body but only reads the forecast.
+        let server = Server::success();
+        let out = cmd::server::restart(&server.ctx(), 123, &options, true).await;
+        assert!(out.ok, "{out:?}");
+        assert!(
+            out.hints
+                .iter()
+                .any(|hint| hint.contains(&expected.to_string())),
+            "{out:?}"
+        );
+        let requests = server.captured();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert!(requests[0].body.is_empty());
+    }
 }
 
 #[tokio::test]
@@ -1941,7 +2006,11 @@ async fn declared_empty_posts_send_no_json_object() {
             .ok
     );
     assert!(cmd::asset::archive(&ctx, 456).await.ok);
-    assert!(cmd::server::restart(&ctx, 123, false).await.ok);
+    assert!(
+        cmd::server::restart(&ctx, 123, &Default::default(), false)
+            .await
+            .ok
+    );
     assert!(
         cmd::config::publish(
             &ctx,
@@ -2835,7 +2904,7 @@ async fn documented_empty_restart_response_is_a_success() {
     // a status." An empty 2xx is the success receipt.
     for body in ["", "  \n", "{}"] {
         let server = Server::new(move |_| Reply::Raw(200, body.into()));
-        let out = cmd::server::restart(&server.ctx(), 123, false).await;
+        let out = cmd::server::restart(&server.ctx(), 123, &Default::default(), false).await;
         assert!(out.ok, "{body:?}: {out:?}");
         assert_eq!(out.data, Some(json!({})), "{body:?}");
         let requests = server.captured();
@@ -2848,12 +2917,12 @@ async fn documented_empty_restart_response_is_a_success() {
     // A non-empty body that is not JSON is still an unusable receipt for a
     // mutation that was sent exactly once.
     let server = Server::new(|_| Reply::Raw(200, "not json".into()));
-    let out = cmd::server::restart(&server.ctx(), 123, false).await;
+    let out = cmd::server::restart(&server.ctx(), 123, &Default::default(), false).await;
     assert_post_send_reconciliation(&server.captured(), &out, "invalid_json");
 
     // --dry-run still uses only the read-only forecast endpoint.
     let server = Server::success();
-    let out = cmd::server::restart(&server.ctx(), 123, true).await;
+    let out = cmd::server::restart(&server.ctx(), 123, &Default::default(), true).await;
     assert!(out.ok, "{out:?}");
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
